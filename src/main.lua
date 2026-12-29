@@ -834,8 +834,16 @@ function wave_append_event(kind)
 end
 
 local function advance_queue()
-  if S.advancing then return end
+  if S.advancing then
+    local now = tonumber(jarvis.now()) or 0
+    if S.advancing_since and (now - S.advancing_since) > 5000 then
+      S.advancing = false
+    else
+      return
+    end
+  end
   S.advancing = true
+  S.advancing_since = tonumber(jarvis.now()) or 0
   local skip_now = S.skip_requested
   local ok, err = pcall(function()
     if S.wave_session and S.current then
@@ -940,6 +948,7 @@ local function advance_queue()
     S.paused = false
   end)
   S.advancing = false
+  S.advancing_since = nil
   if not ok then
     S.playing = false
     S.last_error = tostring(err)
@@ -947,6 +956,15 @@ local function advance_queue()
 end
 
 local function watch_tick()
+  if S.advancing then
+    local now = tonumber(jarvis.now()) or 0
+    if S.advancing_since and (now - S.advancing_since) > 5000 then
+      S.advancing = false
+      S.advancing_since = nil
+    else
+      return
+    end
+  end
   if not S.playing or S.paused or S.advancing or not S.current then return end
   local ok, st = pcall(jarvis.audio.state)
   if not ok or type(st) ~= "table" then return end
@@ -1021,6 +1039,13 @@ end
 
 local function handle_music(req)
   ensure_watcher()
+  if S.advancing then
+    local now = tonumber(jarvis.now()) or 0
+    if (not S.advancing_since) or (now - S.advancing_since) > 3000 then
+      S.advancing = false
+      S.advancing_since = nil
+    end
+  end
   local op = tostring(req and req.op or "")
   local args = (req and type(req.args) == "table") and req.args or {}
 
