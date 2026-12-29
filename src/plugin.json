@@ -1,0 +1,67 @@
+{
+  "id": "homemusic-navidrome",
+  "name": "HomeMusic (Navidrome, yandex-music)",
+  "version": "1.2.27",
+  "description": "Поиск и воспроизведение музыки из HomeMusic/Navidrome: треки, понравившиеся, плейлисты, Моя волна и Микс дня.",
+  "author": "local",
+  "homepage": "https://github.com/newfpv/YaJarvis",
+  "kind": "lua",
+  "main": "main.lua",
+  "api": 1,
+  "category": "media",
+  "icon": "music",
+  "provides": [
+    "tools",
+    "commands",
+    "music"
+  ],
+  "permissions": [
+    "tools",
+    "commands",
+    "network",
+    "storage",
+    "timers"
+  ],
+  "network_allow": [
+    "192.168.0.0/16"
+  ],
+  "min_core": "0.10.35",
+  "settings": [
+    {
+      "key": "base_url",
+      "label": "Адрес Navidrome",
+      "type": "text",
+      "default": "http://192.168.0.165:4533",
+      "required": true
+    },
+    {
+      "key": "username",
+      "label": "Логин Navidrome",
+      "type": "text",
+      "default": "admin",
+      "required": true
+    },
+    {
+      "key": "password",
+      "label": "Пароль Navidrome",
+      "type": "password",
+      "default": "",
+      "required": true
+    },
+    {
+      "key": "hub_url",
+      "label": "Адрес HomeMusic Hub",
+      "type": "text",
+      "default": "http://192.168.0.165:8080",
+      "required": false
+    },
+    {
+      "key": "hub_cookie",
+      "label": "Ключ сессии HomeMusic (hm_session)",
+      "type": "password",
+      "default": "",
+      "required": false,
+      "hint": "Нужен для «Моей волны» и «Микса дня». Если истёк — заново войдите в HomeMusic и обновите ключ."
+    }
+  ]
+}
