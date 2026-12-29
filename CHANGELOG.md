@@ -1,3 +1,6 @@
+## 1.2.29
+- Исправлен HTTP 422 от Hub: пустые played/queued теперь отправляются как JSON-массивы ([]), а не объекты ({}).
+
 ## 1.2.27
 - Исправлены local/global функции: maze, play_song, queue_songs сделаны доступными для play_album_query/play_artist_query.
 - Добавлены album/artist поиск и воспроизведение.

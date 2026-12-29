@@ -520,8 +520,8 @@ local function play_wave()
   queue_songs(songs, 1)
   local tr, err2 = play_song(songs[1], 0)
   if err2 then return nil, err2 end
-  S.wave_played = {}
-  S.wave_queued = {}
+  S.wave_played = jarvis.json.decode("[]")
+  S.wave_queued = jarvis.json.decode("[]")
   S.wave_prefetching = false
   S.wave_prefetched = {}
   if S.wave_session then wave_append_event("start") end
@@ -536,8 +536,10 @@ local function wave_next_batch()
   if not S.wave_session then return nil, "Сессия «Моей волны» не активна." end
   local last_err = nil
   for attempt = 1, 3 do
-    local data, err = hub_json("POST", "/api/wave/" .. jarvis.urlencode(S.wave_session) .. "/next",
-      { played = S.wave_played or {}, queued = S.wave_queued or {} }, 3000)
+    local played = (type(S.wave_played) == "table" and #S.wave_played > 0) and S.wave_played or jarvis.json.decode("[]")
+  local queued = (type(S.wave_queued) == "table" and #S.wave_queued > 0) and S.wave_queued or jarvis.json.decode("[]")
+  local data, err = hub_json("POST", "/api/wave/" .. jarvis.urlencode(S.wave_session) .. "/next",
+      { played = played, queued = queued }, 3000)
     if err then
       last_err = err
       S.last_error = tostring(err)
@@ -552,8 +554,8 @@ local function wave_next_batch()
         if is_playable_track(s) then playable[#playable+1] = s end
       end
       if #playable > 0 then
-        S.wave_played = {}
-        S.wave_queued = {}
+        S.wave_played = jarvis.json.decode("[]")
+        S.wave_queued = jarvis.json.decode("[]")
         for i = 2, #playable do
           local r = tostring(playable[i].ref or "")
           if r ~= "" then S.wave_queued[#S.wave_queued+1] = r end
@@ -827,7 +829,7 @@ function wave_append_event(kind)
     ev.position_s = pos
   end
   if dur > 0 then ev.duration_s = dur end
-  S.wave_played = S.wave_played or {}
+  if type(S.wave_played) ~= "table" then S.wave_played = jarvis.json.decode("[]") end
   S.wave_played[#S.wave_played + 1] = ev
 end
 
