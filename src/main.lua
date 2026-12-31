@@ -532,14 +532,15 @@ local function play_wave()
   return tr, nil
 end
 
-local function wave_next_batch()
+local function wave_next_batch(timeout_ms)
+  timeout_ms = tonumber(timeout_ms) or 3000
   if not S.wave_session then return nil, "Сессия «Моей волны» не активна." end
   local last_err = nil
   for attempt = 1, 3 do
     local played = (type(S.wave_played) == "table" and #S.wave_played > 0) and S.wave_played or jarvis.json.decode("[]")
   local queued = (type(S.wave_queued) == "table" and #S.wave_queued > 0) and S.wave_queued or jarvis.json.decode("[]")
   local data, err = hub_json("POST", "/api/wave/" .. jarvis.urlencode(S.wave_session) .. "/next",
-      { played = played, queued = queued }, 3000)
+      { played = played, queued = queued }, timeout_ms)
     if err then
       last_err = err
       S.last_error = tostring(err)
@@ -836,7 +837,7 @@ end
 local function advance_queue()
   if S.advancing then
     local now = tonumber(jarvis.now()) or 0
-    if S.advancing_since and (now - S.advancing_since) > 5000 then
+    if S.advancing_since and (now - S.advancing_since) > 15000 then
       S.advancing = false
     else
       return
@@ -958,7 +959,7 @@ end
 local function watch_tick()
   if S.advancing then
     local now = tonumber(jarvis.now()) or 0
-    if S.advancing_since and (now - S.advancing_since) > 5000 then
+    if S.advancing_since and (now - S.advancing_since) > 15000 then
       S.advancing = false
       S.advancing_since = nil
     else
@@ -1041,7 +1042,7 @@ local function handle_music(req)
   ensure_watcher()
   if S.advancing then
     local now = tonumber(jarvis.now()) or 0
-    if (not S.advancing_since) or (now - S.advancing_since) > 3000 then
+    if (not S.advancing_since) or (now - S.advancing_since) > 15000 then
       S.advancing = false
       S.advancing_since = nil
     end
@@ -1235,7 +1236,7 @@ local function handle_music(req)
     if op == "next" then
       if S.index >= #S.queue then
         if S.wave_session then
-          local songs, err = wave_next_batch()
+          local songs, err = wave_next_batch(8000)
           if err then return { error = err, state = remote_state() } end
           S.queue = songs
           S.index = 1
