@@ -536,7 +536,7 @@ local function wave_next_batch(timeout_ms)
   timeout_ms = tonumber(timeout_ms) or 3000
   if not S.wave_session then return nil, "Сессия «Моей волны» не активна." end
   local last_err = nil
-  for attempt = 1, 3 do
+  for attempt = 1, 2 do
     local played = (type(S.wave_played) == "table" and #S.wave_played > 0) and S.wave_played or jarvis.json.decode("[]")
   local queued = (type(S.wave_queued) == "table" and #S.wave_queued > 0) and S.wave_queued or jarvis.json.decode("[]")
   local data, err = hub_json("POST", "/api/wave/" .. jarvis.urlencode(S.wave_session) .. "/next",
@@ -1184,6 +1184,8 @@ local function handle_music(req)
     pcall(jarvis.audio.stop)
     S.playing = false
     S.paused = S.current ~= nil
+    S.advancing = false
+    S.advancing_since = nil
     return { value = true, state = remote_state() }
   elseif op == "resume" then
     if S.current and S.paused then
@@ -1200,6 +1202,9 @@ local function handle_music(req)
     S.playing = false
     S.paused = false
     S.pos = 0
+    S.advancing = false
+    S.advancing_since = nil
+    S.skip_requested = false
     return { value = true, state = remote_state() }
   elseif op == "seek" then
     if not S.current then return { error = "Сейчас ничего не играет.", state = remote_state() } end
@@ -1236,7 +1241,7 @@ local function handle_music(req)
     if op == "next" then
       if S.index >= #S.queue then
         if S.wave_session then
-          local songs, err = wave_next_batch(8000)
+          local songs, err = wave_next_batch(4000)
           if err then return { error = err, state = remote_state() } end
           S.queue = songs
           S.index = 1
@@ -1385,14 +1390,6 @@ return {
   command = function(text)
     ensure_watcher()
     local t = jarvis.normalize(tostring(text or ""))
-    if t:find("что играет", 1, true) or t:find("какой трек", 1, true)
-        or t:find("какая песня", 1, true) or t:find("сейчас играет", 1, true)
-        or t:find("название трека", 1, true) then
-      local id, title, artist = current_track_info()
-      if not id or id == "" then return "Сейчас ничего не играет." end
-      if artist ~= "" then return "Сейчас играет: " .. title .. " — " .. artist .. "." end
-      return "Сейчас играет: " .. title .. "."
-    end
     if t:find("какие плейлисты", 1, true) or t:find("список плейлистов", 1, true) or t:find("мои плейлисты", 1, true) then
       return list_playlists_text()
     end
