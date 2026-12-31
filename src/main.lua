@@ -1430,6 +1430,15 @@ return {
         or (t:find("добавь", 1, true) and (t:find("лайк", 1, true) or t:find("понрав", 1, true))) then
       return rating_reply("like")
     end
+    if (t == "выключи музыку" or t == "останови музыку" or t == "выключи плеер")
+        and not t:find("через", 1, true) then
+      pcall(jarvis.audio.stop)
+      S.playing = false
+      S.paused = false
+      S.pos = 0
+      S.last_error = ""
+      return "Музыка остановлена."
+    end
     local music_words = t:find("музык", 1, true) or t:find("трек", 1, true) or t:find("песн", 1, true)
         or t:find("плейлист", 1, true) or t:find("волн", 1, true) or t:find("микс", 1, true)
         or t:find("понрав", 1, true) or t:find("мне нравится", 1, true) or t:find("любим", 1, true)
