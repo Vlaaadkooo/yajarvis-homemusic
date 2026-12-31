@@ -1385,6 +1385,14 @@ return {
   command = function(text)
     ensure_watcher()
     local t = jarvis.normalize(tostring(text or ""))
+    if t:find("что играет", 1, true) or t:find("какой трек", 1, true)
+        or t:find("какая песня", 1, true) or t:find("сейчас играет", 1, true)
+        or t:find("название трека", 1, true) then
+      local id, title, artist = current_track_info()
+      if not id or id == "" then return "Сейчас ничего не играет." end
+      if artist ~= "" then return "Сейчас играет: " .. title .. " — " .. artist .. "." end
+      return "Сейчас играет: " .. title .. "."
+    end
     if t:find("какие плейлисты", 1, true) or t:find("список плейлистов", 1, true) or t:find("мои плейлисты", 1, true) then
       return list_playlists_text()
     end
