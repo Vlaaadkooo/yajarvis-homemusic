@@ -136,6 +136,21 @@ local function search_tracks(query, count)
   return as_array(sr3.song), nil
 end
 
+local function search_hub_tracks(query, count)
+  count = count or 10
+  local data, err = hub_json("GET", "/api/search?q=" .. jarvis.urlencode(query or ""), nil, 5000)
+  if err or type(data) ~= "table" then return {}, err end
+  local out = {}
+  for _, t in ipairs(data.tracks or {}) do
+    local s = hub_track_to_song(t)
+    if s and is_playable_track(s) then
+      out[#out+1] = s
+      if #out >= count then break end
+    end
+  end
+  return out, nil
+end
+
 local function search_albums(query, count)
   count = count or 10
   local sr, err = subsonic_json("/rest/search3.view",
@@ -363,6 +378,7 @@ function queue_songs(songs, start_index)
   S.index = start_index or 1
   S.no_repeat = false
   S.skip_requested = false
+  S.autowave_seed = nil
 end
 
 local function hub_track_to_song(t)
@@ -499,8 +515,18 @@ local function play_mix_day()
   return tr, nil
 end
 
-local function play_wave()
-  local data, err = hub_json("POST", "/api/wave/start", { client = "yajarvis", origin = "home_card" })
+local function play_wave(seed_song)
+  local body = { client = "yajarvis", origin = "home_card" }
+  if type(seed_song) == "table" then
+    local sid = tostring(seed_song.nd_song_id or seed_song.id or seed_song.Id or seed_song.ID or "")
+    local ref = tostring(seed_song.ref or seed_song.Ref or "")
+    if sid ~= "" then
+      body.seed = { nd_song_id = sid }
+    elseif ref ~= "" then
+      body.seed = { ref = ref }
+    end
+  end
+  local data, err = hub_json("POST", "/api/wave/start", body)
   if err then return nil, err end
   if type(data) ~= "table" or not data.session_id then
     return nil, "HomeMusic не вернул сессию «Моей волны»."
@@ -755,12 +781,19 @@ local function play_query(query, autoplay)
   local songs, err = search_tracks(clean, 10)
   if err then return nil, err end
   if #songs == 0 then
-    return nil, "По запросу «" .. q .. "» ничего не найдено."
+    local hs, herr = search_hub_tracks(clean, 10)
+    if hs and #hs > 0 then
+      songs = hs
+    else
+      return nil, "По запросу «" .. q .. "» ничего не найдено."
+    end
   end
   S.last_liked, S.last_mix, S.wave_session = false, false, nil
   S.wave_prefetching = false
   S.wave_prefetched = {}
-  queue_songs(songs, 1)
+  queue_songs({ songs[1] }, 1)
+  S.no_repeat = true
+  S.autowave_seed = songs[1]
   return play_song(songs[1], 0)
 end
 
@@ -876,6 +909,18 @@ local function advance_queue()
         S.wave_prefetching = false
         S.wave_prefetched = {}
       elseif S.no_repeat then
+        if S.autowave_seed then
+          local seed = S.autowave_seed
+          S.autowave_seed = nil
+          S.no_repeat = false
+          local _, werr = play_wave(seed)
+          if werr then
+            S.playing = false
+            S.paused = false
+            S.last_error = tostring(werr)
+          end
+          return
+        end
         S.playing = false
         S.paused = false
         if not skip_now then S.skip_requested = false end
@@ -1103,6 +1148,7 @@ local function handle_music(req)
   S.wave_prefetched = {}
     queue_songs({ song }, 1)
     S.no_repeat = true
+    S.autowave_seed = song
     local tr, perr = play_song(song, 0)
     if perr then return { error = perr, state = remote_state() } end
     return { value = tr, state = remote_state() }
@@ -1267,10 +1313,15 @@ local function handle_music(req)
     for _, s in ipairs(songs) do S.queue[#S.queue+1] = s end
     return { value = make_track(songs[1]), state = remote_state() }
   elseif op == "search" then
-    local songs, err = search_tracks(tostring(args.query or ""), 10)
+    local q = tostring(args.query or "")
+    local songs, err = search_tracks(q, 10)
     if err then return { error = err, state = remote_state() } end
     local tracks = {}
     for _, s in ipairs(songs) do tracks[#tracks+1] = make_track(s) end
+    if #tracks == 0 then
+      local hs = select(1, search_hub_tracks(q, 10))
+      for _, s in ipairs(hs or {}) do tracks[#tracks+1] = make_track(s) end
+    end
     return { value = { tracks = tracks }, state = remote_state() }
   elseif op == "library" then
     local pls = {}
