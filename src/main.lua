@@ -255,7 +255,7 @@ end
 
 local function make_track(s)
   local id = tostring(s.id or s.Id or s.ID or "")
-  local cover = tostring(s.coverArt or s.cover or "")
+  local cover = tostring(s.coverArt or s.cover or s.Cover or "")
   local ref = tostring(s.ref or s.Ref or "")
   local nd_id = tostring(s.nd_song_id or s.ndSongId or "")
   if nd_id == "" and id ~= "" then nd_id = id end
@@ -263,6 +263,11 @@ local function make_track(s)
   local artist = tostring(s.artist or s.Artist or "")
   local album = tostring(s.album or s.Album or "")
   local duration = tonumber(s.duration or s.Duration or 0) or 0
+  if cover ~= "" and not cover:match("^https?://") then
+    cover = subsonic_url("/rest/getCoverArt.view", "id=" .. jarvis.urlencode(cover) .. "&size=300")
+  elseif cover == "" and nd_id ~= "" then
+    cover = subsonic_url("/rest/getCoverArt.view", "id=" .. jarvis.urlencode(nd_id) .. "&size=300")
+  end
   return {
     ID = id,
     Id = id,
@@ -388,6 +393,7 @@ local function hub_track_to_song(t)
   -- A track is usable only if it has a library id (Navidrome) or a catalog ref (Hub stream).
   if (nd == nil or tostring(nd) == "") and (ref == nil or tostring(ref) == "") then return nil end
   local nd_id = (nd ~= nil and tostring(nd) ~= "") and tostring(nd) or ""
+  local cover = tostring(t.cover_url or t.cover_small_url or t.cover or "")
   return {
     id = nd_id,                 -- Navidrome song id when owned; empty for catalog-only tracks
     nd_song_id = nd_id,
@@ -395,9 +401,11 @@ local function hub_track_to_song(t)
     owned = (t.owned == true),
     title = tostring(t.title or "Трек"),
     artist = tostring(t.artist or ""),
-    album = tostring(t.album_title or ""),
-    duration = tonumber(t.duration_s or 0) or 0,
+    album = tostring(t.album_title or t.album or ""),
+    duration = tonumber(t.duration_s or t.duration or 0) or 0,
     ref = (ref ~= nil) and tostring(ref) or "",
+    cover = cover,
+    coverArt = cover,
   }
 end
 
