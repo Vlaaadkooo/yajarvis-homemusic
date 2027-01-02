@@ -25,6 +25,12 @@ local S = {
   duration = 0,
   no_repeat = false,
   skip_requested = false,
+  live = false,
+  live_station_id = nil,
+  live_station_name = nil,
+  live_station_url = nil,
+  radio_stations = nil,
+  radio_at = 0,
 }
 
 local function cfg()
@@ -257,6 +263,7 @@ local function album_songs(id)
 end
 
 local function play_album_query(query)
+  clear_live()
   local q = tostring(query or ""):gsub("^%s+", ""):gsub("%s+$", "")
   if q == "" then return nil, "Какой альбом включить?" end
   local albums, err = search_albums(q, 10)
@@ -295,6 +302,7 @@ local function play_album_query(query)
 end
 
 local function play_artist_query(query)
+  clear_live()
   local q = tostring(query or ""):gsub("^%s+", ""):gsub("%s+$", "")
   if q == "" then return nil, "Какого исполнителя включить?" end
   local songs, err = search_tracks(q, 15)
@@ -339,6 +347,165 @@ end
 
 local function stream_url(id)
   return subsonic_url("/rest/stream.view", "id=" .. jarvis.urlencode(id))
+end
+
+local function clear_live()
+  S.live = false
+  S.live_station_id = nil
+  S.live_station_name = nil
+  S.live_station_url = nil
+end
+
+local function radio_stations(force)
+  local now = tonumber(jarvis.now()) or 0
+  if not force and type(S.radio_stations) == "table"
+      and (now - (tonumber(S.radio_at) or 0)) < 60000 then
+    return S.radio_stations
+  end
+  local sr, err = subsonic_json("/rest/getInternetRadioStations.view", "")
+  if err then return nil, err end
+  local container = type(sr.internetRadioStations) == "table" and sr.internetRadioStations or {}
+  local list = as_array(container.internetRadioStation)
+  S.radio_stations = list
+  S.radio_at = now
+  return list, nil
+end
+
+local function radio_station_by_id(id)
+  local stations, err = radio_stations(false)
+  if err then return nil, err end
+  local sid = tostring(id or "")
+  for _, st in ipairs(stations or {}) do
+    if tostring(st.id or st.ID or "") == sid then return st end
+  end
+  return nil, "Радиостанция не найдена."
+end
+
+local function radio_station_by_name(name)
+  local stations, err = radio_stations(false)
+  if err then return nil, err end
+  local q = maze(tostring(name or ""))
+  local exact, best = nil, nil
+  for _, st in ipairs(stations or {}) do
+    local n = maze(tostring(st.name or st.Name or ""))
+    if q ~= "" and n == q then exact = st end
+    if not best and q ~= "" and (n:find(q, 1, true) or q:find(n, 1, true)) then best = st end
+  end
+  return exact or best, nil
+end
+
+local function radio_track(station)
+  if type(station) ~= "table" then return nil end
+  local id = tostring(station.id or station.ID or "")
+  local name = tostring(station.name or station.Name or "Радио")
+  local url = tostring(station.streamUrl or station.StreamUrl or "")
+  local home = tostring(station.homePageUrl or station.HomePageUrl or "")
+  local cover = tostring(station.coverArt or station.CoverArt or "")
+  if cover ~= "" and not cover:match("^https?://") and not cover:match("^data:") then
+    cover = subsonic_url("/rest/getCoverArt.view", "id=" .. jarvis.urlencode(cover) .. "&size=300")
+  end
+  return {
+    ID = "radio:" .. id,
+    Id = "radio:" .. id,
+    id = "radio:" .. id,
+    Title = name,
+    title = name,
+    Artist = "Радио",
+    artist = "Радио",
+    author = "Радио",
+    Album = "",
+    album = "",
+    Duration = 0,
+    duration = 0,
+    cover = cover,
+    Cover = cover,
+    Art = cover,
+    art = cover,
+    Thumb = cover,
+    thumb = cover,
+    ref = id,
+    Ref = id,
+    nd_song_id = "",
+    source = "homemusic-navidrome",
+    owned = false,
+    radio_id = id,
+    radio_url = url,
+    radio_home = home,
+  }
+end
+
+local function radio_list_text()
+  local stations, err = radio_stations(false)
+  if err then return err end
+  if not stations or #stations == 0 then return "На сервере Navidrome нет радиостанций." end
+  local lines = {}
+  for i, st in ipairs(stations) do
+    local name = tostring(st.name or st.Name or "станция")
+    local url = tostring(st.streamUrl or st.StreamUrl or "")
+    lines[#lines+1] = i .. ". " .. name .. (url ~= "" and (" — " .. url) or "")
+  end
+  return "Радиостанции Navidrome (" .. #stations .. "):\n" .. table.concat(lines, "\n")
+end
+
+local function play_radio(station_or_id_or_name, announce)
+  local station = nil
+  if type(station_or_id_or_name) == "table" then
+    station = station_or_id_or_name
+  else
+    local key = tostring(station_or_id_or_name or "")
+    if key == "" then
+      local stations, err = radio_stations(false)
+      if err then return nil, err end
+      if not stations or #stations == 0 then return nil, "На сервере Navidrome нет радиостанций." end
+      if #stations == 1 then station = stations[1]
+      else return nil, "Найдено " .. #stations .. " станций. Скажите «включи радио <название>».\n" .. radio_list_text() end
+    elseif key:match("^radio:") then
+      station = radio_station_by_id(key:gsub("^radio:", ""))
+    else
+      local sid = radio_station_by_id(key)
+      if sid then station = sid
+      else
+        local sn, serr = radio_station_by_name(key)
+        if serr then return nil, serr end
+        station = sn
+      end
+    end
+  end
+  if type(station) ~= "table" then return nil, "Радиостанция не найдена." end
+  local id = tostring(station.id or station.ID or "")
+  local name = tostring(station.name or station.Name or "Радио")
+  local url = tostring(station.streamUrl or station.StreamUrl or "")
+  if url == "" then return nil, "У радиостанции «" .. name .. "» нет ссылки на поток." end
+  if S.wave_session then S.wave_session = nil end
+  S.last_liked, S.last_mix = false, false
+  S.wave_prefetching = false
+  S.wave_prefetched = {}
+  clear_live()
+  local ok, res = pcall(jarvis.audio.play, url, {})
+  if not ok then
+    S.last_error = tostring(res)
+    return nil, "Не удалось запустить радио: " .. tostring(res)
+  end
+  if type(res) == "table" and res.ok == false then
+    S.last_error = tostring(res.error or "ошибка")
+    return nil, "Радио не запустилось: " .. tostring(res.error or "ошибка")
+  end
+  local track = radio_track(station)
+  hydrate_track_cover(track, true)
+  S.current = track
+  S.queue = { track }
+  S.index = 1
+  S.url = url
+  S.playing = true
+  S.paused = false
+  S.pos = 0
+  S.duration = 0
+  S.last_error = ""
+  S.live = true
+  S.live_station_id = id
+  S.live_station_name = name
+  S.live_station_url = url
+  return track, nil
 end
 
 local function make_track(s)
@@ -426,6 +593,7 @@ function play_song(song, start_sec)
   if type(song) ~= "table" then
     return nil, "Не удалось выбрать трек."
   end
+  clear_live()
   local c = cfg()
   local nd_id = tostring(song.nd_song_id or song.id or song.Id or song.ID or "")
   if nd_id == "" then
@@ -533,6 +701,7 @@ local function is_plain_music(q)
 end
 
 local function play_liked()
+  clear_live()
   local songs, err = starred_songs()
   if err then return nil, err end
   if #songs == 0 then return nil, "В «Понравившихся» пока нет треков." end
@@ -548,6 +717,7 @@ local function play_liked()
 end
 
 local function play_playlist_by_id(id)
+  clear_live()
   local songs, name = playlist_songs(id)
   if not songs then return nil, "Плейлист не найден." end
   if #songs == 0 then return nil, "Плейлист пуст." end
@@ -590,6 +760,7 @@ local function play_playlist_by_name(query)
 end
 
 local function play_mix_day()
+  clear_live()
   local data, err = hub_json("GET", "/api/mixes/today")
   if err then return nil, err end
   local mix = data.mix
@@ -629,6 +800,7 @@ local function play_mix_day()
 end
 
 local function play_wave(seed_song)
+  clear_live()
   local body = { client = "yajarvis", origin = "home_card" }
   if type(seed_song) == "table" then
     local sid = tostring(seed_song.nd_song_id or seed_song.id or seed_song.Id or seed_song.ID or "")
@@ -839,6 +1011,24 @@ end
 local function play_query(query, autoplay)
   local q = tostring(query or ""):gsub("^%s+", ""):gsub("%s+$", "")
   local qn = maze(q)
+  if qn:find("радио", 1, true) or qn:find("радиостанц", 1, true) then
+    local name = qn:gsub("включи", ""):gsub("поставь", ""):gsub("запусти", "")
+        :gsub("найди", ""):gsub("радиостанцию", ""):gsub("радиостанции", "")
+        :gsub("радио", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "" then
+      local tr, err = play_radio("")
+      if err then return nil, err end
+      return tr, nil
+    end
+    local tr, err = play_radio(name)
+    if err then
+      -- If exact station not found, show available stations instead of failing silently.
+      local list = radio_list_text()
+      if list and list ~= "" then return nil, err .. "\n" .. list end
+      return nil, err
+    end
+    return tr, nil
+  end
   if q == "" or autoplay or is_plain_music(q) then
     local songs, err = random_songs(10)
     if err then return nil, err end
@@ -1115,6 +1305,19 @@ local function advance_queue()
 end
 
 local function watch_tick()
+  if S.live then
+    if S.paused then
+      S.playing = false
+      return
+    end
+    local ok, st = pcall(jarvis.audio.state)
+    if ok and type(st) == "table" then
+      S.playing = (st.playing == true) or (st.buffering == true)
+      if type(st.pos) == "number" then S.pos = st.pos end
+      if type(st.error) == "string" and st.error ~= "" then S.last_error = st.error end
+    end
+    return
+  end
   if S.advancing then
     local now = tonumber(jarvis.now()) or 0
     if S.advancing_since and (now - S.advancing_since) > 15000 then
@@ -1220,8 +1423,13 @@ local function handle_music(req)
     local id = tostring(args.id or "")
     local name = tostring(args.query or "")
     local tr, err
-    if id ~= "" then tr, err = play_playlist_by_id(id)
-    else tr, err = play_playlist_by_name(name) end
+    if id == "radio" then
+      tr, err = play_radio("")
+    elseif id ~= "" then
+      tr, err = play_playlist_by_id(id)
+    else
+      tr, err = play_playlist_by_name(name)
+    end
     if err then return { error = err, state = remote_state() } end
     return { value = tr, state = remote_state() }
   elseif op == "play_album" then
@@ -1250,6 +1458,11 @@ local function handle_music(req)
   elseif op == "play_id" then
     local id = tostring(args.id or "")
     if id == "" then return { error = "Не указан трек", state = remote_state() } end
+    if id:match("^radio:") then
+      local tr, err = play_radio(id)
+      if err then return { error = err, state = remote_state() } end
+      return { value = tr, state = remote_state() }
+    end
     local sr, err = subsonic_json("/rest/getSong.view", "id=" .. jarvis.urlencode(id))
     if err then return { error = err, state = remote_state() } end
     local song = sr.song
@@ -1354,6 +1567,11 @@ local function handle_music(req)
     return { value = true, state = remote_state() }
   elseif op == "resume" then
     if S.current and S.paused then
+      if S.live and S.live_station_id then
+        local tr, err = play_radio(S.live_station_id)
+        if err then return { error = err, state = remote_state() } end
+        return { value = tr, state = remote_state() }
+      end
       local start = S.pos or 0
       local cur = S.current
       local song = { id = cur.Id, title = cur.Title, artist = cur.Artist, album = cur.Album, duration = cur.Duration, coverArt = cur.cover, ref = cur.ref or cur.Ref, nd_song_id = cur.nd_song_id, source = cur.source, owned = cur.owned }
@@ -1364,6 +1582,7 @@ local function handle_music(req)
     return { state = remote_state() }
   elseif op == "stop" then
     pcall(jarvis.audio.stop)
+    clear_live()
     S.playing = false
     S.paused = false
     S.pos = 0
@@ -1373,6 +1592,7 @@ local function handle_music(req)
     return { value = true, state = remote_state() }
   elseif op == "seek" then
     if not S.current then return { error = "Сейчас ничего не играет.", state = remote_state() } end
+    if S.live then return { error = "Перемотка недоступна для радио.", state = remote_state() } end
     local target = tonumber(args.delta or 0) or 0
     if args.abs ~= true then
       target = (tonumber(S.pos or 0) or 0) + target
@@ -1386,6 +1606,7 @@ local function handle_music(req)
     if serr then return { error = serr, state = remote_state() } end
     return { value = tr, state = remote_state() }
   elseif op == "queue_play" then
+    if S.live then return { error = "Для радио выбор трека из очереди недоступен.", state = remote_state() } end
     local idx = tonumber(args.index)
     if idx == nil then return { error = "Неверный номер в очереди.", state = remote_state() } end
     local pos = math.floor(idx) + 1
@@ -1402,6 +1623,26 @@ local function handle_music(req)
     if perr then return { error = perr, state = remote_state() } end
     return { value = tr, state = remote_state() }
   elseif op == "next" or op == "prev" then
+    if S.live then
+      local stations, rerr = radio_stations(false)
+      if rerr then return { error = rerr, state = remote_state() } end
+      if not stations or #stations < 2 then
+        return { error = "Других радиостанций нет.", state = remote_state() }
+      end
+      local idx = 1
+      for i, st in ipairs(stations) do
+        if tostring(st.id or st.ID or "") == tostring(S.live_station_id or "") then idx = i end
+      end
+      if op == "next" then
+        idx = idx % #stations + 1
+      else
+        idx = idx - 1
+        if idx < 1 then idx = #stations end
+      end
+      local tr, perr = play_radio(stations[idx])
+      if perr then return { error = perr, state = remote_state() } end
+      return { value = tr, state = remote_state() }
+    end
     if S.wave_session and S.current then wave_append_event("skip") end
     if op == "next" then
       if S.index >= #S.queue then
@@ -1426,6 +1667,7 @@ local function handle_music(req)
     if err then return { error = err, state = remote_state() } end
     return { value = tr, state = remote_state() }
   elseif op == "enqueue" then
+    if S.live then return { error = "Для радио добавление в очередь недоступно.", state = remote_state() } end
     local songs, err = search_tracks(tostring(args.query or ""), 10)
     if err then return { error = err, state = remote_state() } end
     if #songs == 0 then return { error = "ничего не найдено", state = remote_state() } end
@@ -1456,6 +1698,10 @@ local function handle_music(req)
       { id = "mix-today", label = "Микс дня", icon = "play", kind = "mix" },
       { id = "wave", label = "Моя волна", icon = "music", kind = "wave" },
     }
+    local rstations, rerr = radio_stations(false)
+    if not rerr and type(rstations) == "table" and #rstations > 0 then
+      sections[#sections+1] = { id = "radio", label = "Радио", icon = "radio", kind = "playlist", count = #rstations }
+    end
     return {
       value = {
         liked = false,
@@ -1498,6 +1744,15 @@ local function handle_music(req)
       else
         return { value = { items = {}, tracks = {}, title = "Моя волна" }, state = remote_state() }
       end
+    elseif id == "radio" then
+      title = "Радио"
+      local stations, rerr = radio_stations(false)
+      if not rerr and type(stations) == "table" then
+        for _, st in ipairs(stations) do
+          local tr = radio_track(st)
+          if tr then tracks[#tracks+1] = tr end
+        end
+      end
     elseif id ~= "" then
       local songs, name = playlist_songs(id)
       if songs then
@@ -1508,6 +1763,7 @@ local function handle_music(req)
     hydrate_cover_list(tracks, 30, 1500)
     return { value = { items = tracks, tracks = tracks, title = title }, state = remote_state() }
   elseif op == "like" then
+    if S.live then return { error = "Для радио лайки недоступны.", state = remote_state() } end
     local id, title, artist = current_track_info()
     if type(args) == "table" then
       local aid = args.id or args.ID
@@ -1530,6 +1786,7 @@ local function handle_music(req)
     if err then return { error = err, state = remote_state() } end
     return { value = { liked = liked, id = id }, state = remote_state() }
   elseif op == "dislike" then
+    if S.live then return { error = "Для радио дизлайки недоступны.", state = remote_state() } end
     local id, title, artist = current_track_info()
     if not id then return { error = "Сейчас ничего не играет.", state = remote_state() } end
     local _, err = set_disliked(id, title, artist)
@@ -1624,6 +1881,7 @@ return {
         or t:find("navidrome", 1, true) or t:find("альбом", 1, true) or t:find("album", 1, true)
         or t:find("исполнитель", 1, true) or t:find("артист", 1, true) or t:find("группа", 1, true)
         or t:find("певец", 1, true) or t:find("певица", 1, true)
+        or t:find("радио", 1, true) or t:find("радиостанц", 1, true)
     if not music_words then return nil end
     local tr, err = play_query(text, false)
     if err then return err end
@@ -1717,6 +1975,44 @@ return {
         if action == "unlike" then return "Лайк убран." end
         if action == "dislike" then return "Дизлайк поставлен, переключаю трек." end
         return "Дизлайк убран."
+      end,
+    },
+    {
+      name = "homemusic_radio",
+      description = "Показывает или включает интернет-радио из Navidrome: список станций, запуск по названию, следующая/предыдущая станция.",
+      parameters = {
+        type = "object",
+        properties = {
+          query = { type = "string", description = "Название радиостанции или «список», чтобы показать станции" },
+          action = { type = "string", enum = { "list", "play", "next", "prev" }, description = "list — список станций, play — включить станцию, next/prev — переключить станцию" },
+        },
+      },
+      handler = function(args)
+        local action = "list"
+        local q = ""
+        if type(args) == "table" then
+          action = tostring(args.action or action)
+          q = tostring(args.query or "")
+        end
+        if action == "list" or q == "список" or q == "станции" then
+          return radio_list_text()
+        end
+        if action == "next" or action == "prev" then
+          local r = handle_music({ op = action, args = {} })
+          if type(r) == "table" then
+            if r.error then return r.error end
+            local tr = r.value
+            if type(tr) == "table" then return "Включаю радио: " .. tostring(tr.Title or "станцию") .. "." end
+            return "Переключаю радиостанцию."
+          end
+          return "Не удалось переключить радиостанцию."
+        end
+        local tr, err = play_radio(q ~= "" and q or nil)
+        if err then
+          if q == "" then return radio_list_text() end
+          return err
+        end
+        return "Включаю радио: " .. tostring(tr and tr.Title or "станцию") .. "."
       end,
     },
   },
