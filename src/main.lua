@@ -47,6 +47,94 @@ local function subsonic_url(path, params)
   return c.base .. path .. "?" .. q
 end
 
+local cover_cache = {}
+local COVER_CACHE_MAX = 64
+
+local function cover_mime(b64)
+  local head = tostring(b64 or ""):sub(1, 8)
+  if head:sub(1, 4) == "/9j/" then return "image/jpeg" end
+  if head:sub(1, 4) == "iVBO" then return "image/png" end
+  if head:sub(1, 4) == "UklG" then return "image/webp" end
+  if head:sub(1, 4) == "R0lG" then return "image/gif" end
+  return "image/jpeg"
+end
+
+local function cover_data_uri(url)
+  if type(url) ~= "string" or url == "" then return "" end
+  if url:match("^data:") then return url end
+  local hit = cover_cache[url]
+  if hit then return hit end
+  if not url:match("^https?://") then return url end
+  local ok, res = pcall(jarvis.fetch, url, {
+    method = "GET",
+    timeout_ms = 4000,
+    headers = { ["Accept"] = "image/webp,image/png,image/jpeg,image/*;q=0.8" },
+    response_encoding = "base64",
+  })
+  if not ok or type(res) ~= "table" or not res.ok then return url end
+  local b64 = tostring(res.body_base64 or "")
+  if #b64 == 0 or #b64 > 1400000 then return url end
+  local uri = "data:" .. cover_mime(b64) .. ";base64," .. b64
+  local keys = {}
+  for k in pairs(cover_cache) do keys[#keys + 1] = k end
+  if #keys >= COVER_CACHE_MAX then
+    for i = 1, #keys - COVER_CACHE_MAX + 1 do cover_cache[keys[i]] = nil end
+  end
+  cover_cache[url] = uri
+  return uri
+end
+
+local function cached_cover_url(url)
+  if type(url) ~= "string" or url == "" then return nil end
+  if url:match("^data:") then return url end
+  return cover_cache[url]
+end
+
+local function track_cover_url(track)
+  if type(track) ~= "table" then return "" end
+  return tostring(track.cover or track.Cover or track.Art or track.art or track.Thumb or track.thumb or "")
+end
+
+local function set_track_cover(track, uri)
+  if type(track) ~= "table" or type(uri) ~= "string" or uri == "" then return track end
+  track.cover = uri
+  track.Cover = uri
+  track.Art = uri
+  track.art = uri
+  track.Thumb = uri
+  track.thumb = uri
+  if track.coverArt ~= nil then track.coverArt = uri end
+  return track
+end
+
+local function hydrate_track_cover(track, allow_fetch)
+  if type(track) ~= "table" then return track end
+  local url = track_cover_url(track)
+  if url == "" or url:match("^data:") then return track end
+  local uri = allow_fetch and cover_data_uri(url) or cached_cover_url(url)
+  if uri and uri ~= "" and uri ~= url then set_track_cover(track, uri) end
+  return track
+end
+
+local function hydrate_cover_list(tracks, max_fetch, budget_ms)
+  local started = tonumber(jarvis.now()) or 0
+  local fetched = 0
+  for _, t in ipairs(tracks or {}) do
+    local url = track_cover_url(t)
+    if url ~= "" and not url:match("^data:") then
+      local hit = cached_cover_url(url)
+      if hit then
+        set_track_cover(t, hit)
+      elseif fetched < (max_fetch or 20)
+          and ((tonumber(jarvis.now()) or 0) - started) < (budget_ms or 1500) then
+        local uri = cover_data_uri(url)
+        if uri ~= url then set_track_cover(t, uri) end
+        fetched = fetched + 1
+      end
+    end
+  end
+end
+
 local function hub_headers(extra)
   local c = cfg()
   local h = { ["Accept"] = "application/json" }
@@ -263,7 +351,7 @@ local function make_track(s)
   local artist = tostring(s.artist or s.Artist or "")
   local album = tostring(s.album or s.Album or "")
   local duration = tonumber(s.duration or s.Duration or 0) or 0
-  if cover ~= "" and not cover:match("^https?://") then
+  if cover ~= "" and not cover:match("^https?://") and not cover:match("^data:") then
     cover = subsonic_url("/rest/getCoverArt.view", "id=" .. jarvis.urlencode(cover) .. "&size=300")
   elseif cover == "" and nd_id ~= "" then
     cover = subsonic_url("/rest/getCoverArt.view", "id=" .. jarvis.urlencode(nd_id) .. "&size=300")
@@ -283,6 +371,10 @@ local function make_track(s)
     duration = duration,
     cover = cover,
     Cover = cover,
+    Art = cover,
+    art = cover,
+    Thumb = cover,
+    thumb = cover,
     ref = ref,
     Ref = ref,
     nd_song_id = nd_id,
@@ -361,6 +453,14 @@ function play_song(song, start_sec)
     return nil, "Воспроизведение не запустилось: " .. tostring(res.error or "ошибка")
   end
   S.current = make_track(song)
+  hydrate_track_cover(S.current, true)
+  local nidx = (tonumber(S.index) or 0) + 1
+  local nq = S.queue and S.queue[nidx]
+  if type(nq) == "table" then
+    local nt = make_track(nq)
+    local nurl = track_cover_url(nt)
+    if nurl ~= "" and not nurl:match("^data:") then cover_data_uri(nurl) end
+  end
   S.url = url
   S.playing = true
   S.paused = false
@@ -405,6 +505,11 @@ local function hub_track_to_song(t)
     duration = tonumber(t.duration_s or t.duration or 0) or 0,
     ref = (ref ~= nil) and tostring(ref) or "",
     cover = cover,
+    Cover = cover,
+    Art = cover,
+    art = cover,
+    Thumb = cover,
+    thumb = cover,
     coverArt = cover,
   }
 end
@@ -1192,13 +1297,19 @@ local function handle_music(req)
     local queue_items = {}
     for _, q in ipairs(S.queue or {}) do
       local t = make_track(q)
+      local qcover = cached_cover_url(t.cover) or t.cover
       queue_items[#queue_items+1] = {
         id = t.ID,
         title = t.Title,
         artist = t.Artist,
         album = t.Album,
         duration = t.Duration,
-        cover = t.cover,
+        cover = qcover,
+        Cover = qcover,
+        Art = qcover,
+        art = qcover,
+        Thumb = qcover,
+        thumb = qcover,
         albumId = tostring(q.albumId or ""),
         artistId = tostring(q.artistId or ""),
         suffix = tostring(q.suffix or ""),
@@ -1319,7 +1430,7 @@ local function handle_music(req)
     if err then return { error = err, state = remote_state() } end
     if #songs == 0 then return { error = "ничего не найдено", state = remote_state() } end
     for _, s in ipairs(songs) do S.queue[#S.queue+1] = s end
-    return { value = make_track(songs[1]), state = remote_state() }
+    return { value = hydrate_track_cover(make_track(songs[1]), true), state = remote_state() }
   elseif op == "search" then
     local q = tostring(args.query or "")
     local songs, err = search_tracks(q, 10)
@@ -1330,6 +1441,7 @@ local function handle_music(req)
       local hs = select(1, search_hub_tracks(q, 10))
       for _, s in ipairs(hs or {}) do tracks[#tracks+1] = make_track(s) end
     end
+    hydrate_cover_list(tracks, 10, 1500)
     return { value = { tracks = tracks }, state = remote_state() }
   elseif op == "library" then
     local pls = {}
@@ -1393,6 +1505,7 @@ local function handle_music(req)
         for _, s in ipairs(songs) do tracks[#tracks+1] = make_track(s) end
       end
     end
+    hydrate_cover_list(tracks, 30, 1500)
     return { value = { items = tracks, tracks = tracks, title = title }, state = remote_state() }
   elseif op == "like" then
     local id, title, artist = current_track_info()

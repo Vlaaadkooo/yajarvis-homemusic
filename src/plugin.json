@@ -1,7 +1,7 @@
 {
   "id": "homemusic-navidrome",
   "name": "HomeMusic (Navidrome, yandex-music)",
-  "version": "1.2.37",
+  "version": "1.2.38",
   "description": "Поиск и воспроизведение музыки из HomeMusic/Navidrome: треки, понравившиеся, плейлисты, Моя волна и Микс дня.",
   "author": "local",
   "homepage": "https://github.com/newfpv/YaJarvis",

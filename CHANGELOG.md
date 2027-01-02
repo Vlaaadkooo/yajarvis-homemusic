@@ -1,3 +1,7 @@
+## 1.2.38
+- Добавлены поля Art/Thumb/thumb в make_track и hub_track_to_song, чтобы ядро Ярвиса и веб-панель находили обложку трека (ранее искали только Art/art).
+- Обложки теперь передаются как data:image/... base64 (кэш в памяти), чтобы веб-панель показывала их при CSP img-src 'self' data: https: (HTTP-URL Navidrome блокировался).
+
 ## 1.2.37
 - Добавлены обложки треков из Navidrome/HomeMusic (getCoverArt URL), чтобы плеер показывал artwork.
 
